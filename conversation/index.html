@@ -96,6 +96,17 @@ h1 { font-size: 1.3rem; margin: 0; }
       <div class="row"><button class="small primary" id="newShare">Envoyer à Claude</button><button class="small" id="newClear">Vider la liste</button></div>
     </div>
     <div class="card">
+      <h2>Écoute</h2>
+      <p style="margin:0 0 8px">« Sur l'appareil » fonctionne comme Handy : la reconnaissance se fait dans le téléphone, sans Internet, sans valider chaque phrase. Le modèle se télécharge une seule fois.</p>
+      <select class="field" id="moteurSel" aria-label="Moteur d'écoute">
+        <option value="whisper-base">Sur l'appareil, standard (78 Mo, recommandé)</option>
+        <option value="apple">Reconnaissance de l'iPhone (Internet, moins stable)</option>
+      </select>
+      <label style="display:block;margin-top:10px">Pause avant de proposer les réponses : <b id="pauseVal"></b>
+        <input type="range" id="pauseSel" min="500" max="2000" step="100" style="width:100%"></label>
+      <p class="state" id="moteurState"></p>
+    </div>
+    <div class="card">
       <h2>Voix de secours</h2>
       <select class="field" id="voiceSel" aria-label="Voix de secours"></select>
     </div>
@@ -217,6 +228,7 @@ h1 { font-size: 1.3rem; margin: 0; }
     if (/\?\s*$/.test(q)) r = r.concat(['Oui.', 'Non.', 'Je ne sais pas.']);
     if (/\b(bonjour|salut|coucou|bonsoir)\b/.test(norm(q))) r.unshift('Bonjour ! Je suis content de te voir.');
     if (/\b(ca va|comment (tu vas|vas tu|allez vous))\b/.test(norm(q))) r.unshift('Ça va, merci. Et toi ?');
+    if (!r.length) r = ['Oui.', 'Non.', 'Tu peux répéter ?', 'Je ne sais pas.'];
     return r.slice(0, 6);
   }
   function ai(heard) {
@@ -260,7 +272,7 @@ h1 { font-size: 1.3rem; margin: 0; }
 
   /* ---------- écoute continue ---------- */
   var Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
-  var st = { on: false, paused: false, speaking: false, buf: '', t: 0, wake: null }, rec = null, lastStart = 0, fails = 0;
+  var st = { moteur: 'apple', on: false, paused: false, speaking: false, buf: '', t: 0, wake: null }, rec = null, lastStart = 0, fails = 0;
   function ui(msg, alert) {
     var b = $('#mainBtn');
     b.className = 'main' + (st.on && !st.paused && !alert ? ' on' : '') + (alert ? ' alert' : '');
@@ -296,11 +308,12 @@ h1 { font-size: 1.3rem; margin: 0; }
   }
   // L'appareil coupe parfois l'écoute (silence, durée) : on la relance toute seule
   function restart() {
+    if (st.moteur === 'whisper') { A.reprend(); ui(); return; }
     if (Date.now() - lastStart < 1500) fails++; else fails = 0;
     if (fails > 3) { ui(null, true); return; }
     setTimeout(function () { if (st.on && !st.paused && !st.speaking) { try { rec.start(); lastStart = Date.now(); ui(); } catch (e) { rec = makeRec(); try { rec.start(); lastStart = Date.now(); ui(); } catch (x) { ui(null, true); } } } }, 250);
   }
-  function halt() { clearTimeout(st.t); if (rec) { try { rec.abort(); } catch (e) {} } }
+  function halt() { clearTimeout(st.t); A.raz(); if (rec) { try { rec.abort(); } catch (e) {} } }
   function wake(on) {
     try {
       if (on && navigator.wakeLock && !st.wake) navigator.wakeLock.request('screen').then(function (w) { st.wake = w; w.addEventListener('release', function () { st.wake = null; }); }).catch(function () {});
@@ -311,15 +324,105 @@ h1 { font-size: 1.3rem; margin: 0; }
   function reply(t) {
     seq++; thread.push({ t: t, me: true }); renderThread(); $('#sugg').textContent = '';
     st.speaking = true; st.buf = ''; halt(); ui();
-    speak(t, function () { st.speaking = false; if (st.on && !st.paused) { fails = 0; restart(); } else ui(); });
+    speak(t, function () { st.speaking = false; A.garde = Date.now() + 500; if (st.on && !st.paused) { fails = 0; restart(); } else ui(); });
   }
   $('#mainBtn').addEventListener('click', function () {
     if (st.on && !st.paused && !$('#mainBtn').classList.contains('alert')) return;
-    st.on = true; st.paused = false; fails = 0; wake(true); rec = null; begin();
+    st.on = true; st.paused = false; fails = 0; wake(true); rec = null;
+    if (moteur() !== 'apple' && whisperDispo()) {
+      st.moteur = 'whisper'; W.charge();
+      A.demarre().then(function () { ui(W.pret ? '' : 'Préparation de l\'écoute hors ligne…'); })
+        .catch(function (e) { st.paused = true; ui(e && e.name === 'NotAllowedError' ? 'Le micro est refusé. Autorisez-le dans Réglages de l\'iPhone > Safari > Micro, puis touchez le bouton.' : 'Le micro ne répond pas : ' + (e && e.message || 'erreur'), true); });
+      return;
+    }
+    st.moteur = 'apple'; begin();
   });
   $('#pauseBtn').addEventListener('click', function () { st.paused = true; halt(); ui('Écoute en pause.'); });
-  $('#endBtn').addEventListener('click', function () { st.on = false; st.paused = false; halt(); wake(false); ui(''); $('#sugg').textContent = ''; });
+  $('#endBtn').addEventListener('click', function () { st.on = false; st.paused = false; halt(); A.stop(); wake(false); ui(''); $('#sugg').textContent = ''; });
   document.addEventListener('visibilitychange', function () { if (!document.hidden && st.on) { wake(true); if (!st.paused && !st.speaking) restart(); } });
+
+  /* ---------- écoute hors ligne (Whisper sur l'appareil, comme Handy) ---------- */
+  function moteur() { var v = ls('moteur'); return v === 'apple' ? v : 'whisper-base'; }
+  function pauseMs() { var v = +ls('pauseMs'); return v >= 500 && v <= 2000 ? v : 900; }
+  $('#moteurSel').value = moteur(); $('#pauseSel').value = pauseMs(); $('#pauseVal').textContent = (pauseMs() / 1000).toFixed(1) + ' s';
+  $('#moteurSel').addEventListener('change', function () { ls('moteur', this.value); $('#moteurState').textContent = 'Pris en compte au prochain démarrage.'; if (W.worker && this.value !== 'apple') W.charge(); });
+  $('#pauseSel').addEventListener('input', function () { ls('pauseMs', this.value); $('#pauseVal').textContent = (this.value / 1000).toFixed(1) + ' s'; });
+
+  var W = { worker: null, pret: false, modele: '', file: [], occupe: false, id: 0,
+    charge: function () {
+      var m = moteur(); if (m === 'apple') return;
+      if (!W.worker) {
+        try { W.worker = new Worker('ecoute-worker.js', { type: 'module' }); } catch (e) { W.worker = null; return; }
+        W.worker.onmessage = W.recu; W.worker.onerror = function () { W.panne('Le module d\'écoute n\'a pas pu démarrer.'); };
+      }
+      if (W.modele !== m) { W.pret = false; W.modele = m; W.worker.postMessage({ type: 'charger', modele: m }); }
+    },
+    recu: function (e) {
+      var m = e.data;
+      if (m.type === 'progression') { var t = 'Préparation de l\'écoute hors ligne (une seule fois) : ' + m.pct + ' % de ' + m.mo + ' Mo'; $('#moteurState').textContent = t; if (st.on && !W.pret) $('#heard').textContent = t; }
+      else if (m.type === 'pret') { W.pret = true; $('#moteurState').textContent = 'Écoute hors ligne prête.'; if (st.on) { ui(''); } W.suite(); }
+      else if (m.type === 'texte') { W.occupe = false; W.ms = m.ms; (window.ecouteDurees = window.ecouteDurees || []).push(m.ms); if (m.texte && st.on && !st.paused && !st.speaking) { st.buf = m.texte; flush(); } else if (st.on && !st.speaking && $('#heard').textContent.indexOf('…') >= 0) $('#heard').textContent = ''; W.suite(); }
+      else if (m.type === 'erreur') { W.occupe = false; W.panne(m.message); }
+    },
+    panne: function (msg) {
+      $('#moteurState').textContent = 'Problème : ' + msg;
+      if (st.on && !W.pret) { $('#heard').textContent = 'L\'écoute hors ligne ne marche pas sur cet appareil. Je passe à la reconnaissance de l\'iPhone.'; A.stop(); st.moteur = 'apple'; rec = null; begin(); }
+    },
+    envoie: function (pcm) { W.file.push(pcm); if (W.file.length > 2) W.file.splice(0, W.file.length - 2); W.suite(); },
+    suite: function () {
+      if (!W.pret || W.occupe || !W.file.length) return;
+      var a = W.file.shift(); W.occupe = true; heardLine('…', true);
+      W.worker.postMessage({ type: 'ecrire', id: ++W.id, audio: a }, [a.buffer]);
+    }
+  };
+
+  // Micro + détection de la parole : on découpe tout seul quand la personne s'arrête de parler
+  var A = { ctx: null, flux: null, noeud: null, bruit: 0.004, parle: false, voix: 0, silence: 0, morceaux: [], avant: [], duree: 0, sr: 48000, garde: 0,
+    demarre: function () {
+      if (A.flux) { A.reprend(); return Promise.resolve(); }
+      var AC = window.AudioContext || window.webkitAudioContext;
+      A.ctx = new AC(); try { if (navigator.audioSession) navigator.audioSession.type = 'play-and-record'; } catch (e) {}
+      var p = navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+      A.ctx.resume && A.ctx.resume();
+      return p.then(function (s) {
+        A.flux = s; A.sr = A.ctx.sampleRate;
+        var src = A.ctx.createMediaStreamSource(s), n = A.ctx.createScriptProcessor(4096, 1, 1), z = A.ctx.createGain(); z.gain.value = 0;
+        n.onaudioprocess = function (ev) { A.bloc(ev.inputBuffer.getChannelData(0)); };
+        src.connect(n); n.connect(z); z.connect(A.ctx.destination); A.noeud = n;
+      });
+    },
+    bloc: function (d) {
+      if (!st.on || st.paused || st.speaking || Date.now() < A.garde) { A.raz(); return; }
+      var e = 0; for (var i = 0; i < d.length; i++) e += d[i] * d[i]; e = Math.sqrt(e / d.length);
+      var dt = d.length / A.sr, seuil = Math.max(A.bruit * 3, 0.006), copie = new Float32Array(d);
+      if (!A.parle) {
+        A.avant.push(copie); if (A.avant.length > 4) A.avant.shift();
+        if (e > seuil) { A.voix += dt; if (A.voix >= 0.12) { A.parle = true; A.silence = 0; A.morceaux = A.avant.slice(); A.duree = A.morceaux.length * dt; A.avant = []; if (!W.occupe) heardLine('…', true); } }
+        else { A.voix = 0; A.bruit = A.bruit * 0.95 + Math.min(e, 0.05) * 0.05; }
+      } else {
+        A.morceaux.push(copie); A.duree += dt;
+        if (e > seuil * 0.7) A.silence = 0; else A.silence += dt;
+        if (A.silence * 1000 >= pauseMs() || A.duree > 20) A.coupe();
+      }
+    },
+    coupe: function () {
+      var ch = A.morceaux, utile = A.duree - A.silence; A.raz();
+      if (utile < 0.35) return;
+      var n = 0; ch.forEach(function (c) { n += c.length; });
+      var tout = new Float32Array(n), o = 0; ch.forEach(function (c) { tout.set(c, o); o += c.length; });
+      W.envoie(A.reechantillonne(tout, A.sr));
+    },
+    reechantillonne: function (x, sr) {
+      if (sr === 16000) return x;
+      var r = sr / 16000, n = Math.floor(x.length / r), y = new Float32Array(n);
+      for (var i = 0; i < n; i++) { var a = Math.floor(i * r), b = Math.min(x.length, Math.floor((i + 1) * r)), s = 0; for (var j = a; j < b; j++) s += x[j]; y[i] = s / Math.max(1, b - a); }
+      return y;
+    },
+    raz: function () { A.parle = false; A.voix = 0; A.silence = 0; A.morceaux = []; A.duree = 0; },
+    reprend: function () { if (A.ctx && A.ctx.state !== 'running') A.ctx.resume(); },
+    stop: function () { A.raz(); if (A.flux) { A.flux.getTracks().forEach(function (t) { t.stop(); }); A.flux = null; } if (A.noeud) { A.noeud.disconnect(); A.noeud = null; } if (A.ctx) { A.ctx.close(); A.ctx = null; } }
+  };
+  function whisperDispo() { return !!(window.Worker && window.WebAssembly && navigator.mediaDevices && navigator.mediaDevices.getUserMedia && (window.AudioContext || window.webkitAudioContext)); }
 
   ui(''); loadData();
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(function () {});
