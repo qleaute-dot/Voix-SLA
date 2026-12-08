@@ -5,7 +5,7 @@ x, sr = sf.read("/root/voix/video/son24.wav", dtype="float32")
 ds = json.load(open("/root/voix/ds/dataset.json"))
 anciens = [(c["fichier"][:-4], c["texte"]) for c in ds["train"] + ds["test"]]
 tests = {c["fichier"][:-4] for c in ds["test"]}
-PRIVE = re.compile(r"\b(rue|avenue|boulevard|impasse|all[ée]e|daudet|alphonse|code postal|t[ée]l[ée]phone|num[ée]ro)\b", re.I)
+PRIVE = re.compile(r"\b(rue|avenue|boulevard|impasse|all[ée]e|code postal|t[ée]l[ée]phone|num[ée]ro)\b", re.I)
 words = []
 for s in T:
     if s["avg_logprob"] < -0.9 or s["no_speech"] > 0.5: continue

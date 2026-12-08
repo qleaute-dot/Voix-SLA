@@ -17,7 +17,7 @@ for i, g in enumerate(groups):
     a, b = g[0]["start"], g[-1]["end"]
     if b - a < 2.5: continue
     txt = " ".join(s["text"] for s in g).strip()
-    if "Daudet" in txt or "rue" in txt.lower().split(): continue  # adresse : jamais publiée
+    if "rue" in txt.lower().split(): continue  # adresse : jamais publiée
     # marges larges : jusqu'au milieu du silence voisin (max 0,6 s)
     pa = max(0, a - 0.6); pb = min(len(audio) / sr, b + 0.6)
     x = audio[int(pa * sr): int(pb * sr)].copy(); f = int(sr * 0.03)

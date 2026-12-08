@@ -8,7 +8,7 @@ privé de l'artefact (document `envois/e1794495491336`, asset `510a5f38…`).
 - Essais « au vol » (XTTS-v2, Chatterbox) : timbre approchant mais **accent faux**
   selon l'utilisateur. Aucune version retenue.
 - Enregistrement : 9 min 38 s, ≈ 6 min 40 s de parole, une seule voix, voix
-  non encore touchée par la maladie. Papa raconte sa vie (logement, Saint-Lazare,
+  non encore touchée par la maladie. Papa raconte sa vie (logement, sa commune,
   service militaire, son couple…).
 
 ## Plan
